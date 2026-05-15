@@ -26,6 +26,11 @@ If the code is not fully optimized before handing off to the user, you will be f
   - Use layered extractors and shared state structs instead of global mutable data.
   - Add `tower` middleware (timeouts, tracing, compression) for observability and resilience.
   - Offload CPU-bound work to `tokio::task::spawn_blocking` or background services to avoid blocking the reactor.
+- Use `clap` (derive feature) for CLI argument parsing.
+  - Keep `main.rs` thin: parse `Args` via `#[derive(Parser)]`, then delegate to a library function.
+  - Expose `pub fn run(...) -> anyhow::Result<()>` in `lib.rs` taking `impl Write` (and `impl Read` when applicable) so tests can capture output into a `Vec<u8>` without touching stdout/stderr.
+  - Return `anyhow::Result<()>` from `main` so non-zero exit and error-chain printing happen automatically.
+  - Lock and buffer stdout once in `main` (`io::stdout().lock()` wrapped in `BufWriter`) rather than per-write.
 - When reporting errors to the console, use `tracing::error!` or `log::error!` instead of `println!`.
 - If designing applications with a web-based front end interface, e.g. compiling to WASM or using `dioxus`:
   - All deep computation **MUST** occur within Rust processes (i.e. the WASM binary or the `dioxus` app Rust process). **NEVER** use JavaScript for deep computation.
@@ -60,7 +65,7 @@ If the code is not fully optimized before handing off to the user, you will be f
 - **MUST** use 4 spaces for indentation (never tabs)
 - **NEVER** use emoji, or unicode that emulates emoji (e.g. ✓, ✗). The only exception is when writing tests and testing the impact of multibyte characters.
 - Use snake_case for functions/variables/modules, PascalCase for types/traits, SCREAMING_SNAKE_CASE for constants
-- Limit line length to 100 characters (rustfmt default)
+- Limit line length to 120 characters (configured in `rustfmt.toml`)
 - Assume the user is a Python expert, but a Rust novice. Include additional code comments around Rust-specific nuances that a Python developer may not recognize.
 
 ## Documentation
@@ -102,7 +107,7 @@ pub fn calculate_total(items: &[Item], tax_rate: f64) -> Result<f64, Calculation
 ## Type System
 
 - **MUST** leverage Rust's type system to prevent bugs at compile time
-- **NEVER** use `.unwrap()` in library code; use `.expect()` only for invariant violations with a descriptive message
+- **NEVER** use `.unwrap()` in library code; use `.expect()` only for invariant violations with a descriptive message. Inside `#[cfg(test)]` blocks, `.unwrap()`/`.expect()` are idiomatic (panic = test failure) — enable `allow-unwrap-in-tests` and `allow-expect-in-tests` in `clippy.toml`
 - **MUST** use meaningful custom error types with `thiserror`
 - Use newtypes to distinguish semantically different values of the same underlying type
 - Prefer `Option<T>` over sentinel values
@@ -195,6 +200,7 @@ pub fn calculate_total(items: &[Item], tax_rate: f64) -> Result<f64, Calculation
 - **MUST** use `rustfmt` for code formatting
 - **MUST** use `clippy` for linting and follow its suggestions
 - **MUST** ensure code compiles with no warnings (use `-D warnings` flag in CI, not `#![deny(warnings)]` in source)
+- **MUST** configure project-wide lint levels in `Cargo.toml` under `[lints.rust]` / `[lints.clippy]` (this is the Cargo-native way; it applies to `build`, `check`, `clippy`, and `test` without CI flags). Lint-specific *settings* (e.g. `allow-unwrap-in-tests`, `msrv`) go in `clippy.toml`. Do not use `#![warn(...)]` attributes at the crate root for project-wide policy.
 - Use `cargo` for building, testing, and dependency management
 - Use `cargo test` for running tests
 - Use `cargo doc` for generating documentation
