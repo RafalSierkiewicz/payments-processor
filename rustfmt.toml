@@ -1,0 +1,5 @@
+# rustfmt config. Stable-only options so `cargo fmt` works on the default
+# toolchain — nightly-only features (e.g. import grouping) are deliberately
+# left out so contributors don't need a nightly install.
+edition = "2024"
+max_width = 120

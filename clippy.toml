@@ -1,0 +1,8 @@
+# Clippy lint-specific configuration. Levels for the lints themselves live in
+# `Cargo.toml` under `[lints.clippy]`; this file holds per-lint *settings*.
+
+# `.unwrap()` / `.expect()` are forbidden in production paths (see Cargo.toml),
+# but inside `#[cfg(test)]` they're idiomatic — failing a test by panicking is
+# precisely what we want. These two flags carve out that exemption.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
