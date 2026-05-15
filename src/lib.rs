@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 
-use crate::domain::{EventKind, TransactionEvent, UserId, accounting::handler::UserAccountHandler};
+use crate::domain::{EventKind, TransactionEvent, accounting::handler::UserAccountHandler};
 
 mod domain;
 

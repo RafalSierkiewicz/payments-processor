@@ -150,10 +150,6 @@ impl UserAccount {
         }
     }
 
-    pub fn state(&self) -> &UserAccountState {
-        &self.state
-    }
-
     pub fn dispatch(&mut self, id: TransactionId, event: EventKind) -> Result<(), AccountingError> {
         let outcome = match &mut self.state {
             UserAccountState::Frozen(_) => return Err(AccountingError::AccountFrozen),
