@@ -73,3 +73,33 @@ neither `available` nor `held` is mutated). Use a `#[cfg(test)] mod tests`
 block in the same file, the `dec!` macro from `rust_decimal_macros` for
 readable amounts, and assert against `AccountingError::InsufficientFunds`
 directly (the enum derives `PartialEq` / `Eq`).
+
+### Test-coverage prompts driven by inline `// AI:` comments
+
+Working pattern: I annotate the methods I want covered with a short
+`// AI:` comment right above the signature that spells out the cases to
+exercise (e.g. "every event kind + idempotency checks + corner cases +
+errors", "for every case (not in map, in map, error)", "test for corner
+cases + one happy path"). The prompt is then simply: "implement the tests
+in `<file>`, the `// AI:` comments will guide you — be creative with
+corner cases". Each test module sits in the same file as its target
+behind `#[cfg(test)] mod tests { use super::*; }` to access private
+fields, helpers stay local (`fn active()`, `fn tx(n)`, `fn uid(n)`,
+`fn event(client, tx, kind)`, `fn deposit(amount)`, `fn withdrawal(amount)`),
+and assertions compare against `AccountingError` variants directly. The
+specific targets to cover in this pass are `ActiveAccount::handle` (every
+`EventKind`, idempotency on repeated tx ids including idempotency winning
+over the funds check, silent-ignore for unknown referenced txs, all
+`NotDisputable` paths, the corner where `Dispute` matches the pattern but
+`hold` fails because available has been drained, `FreezeAccount` outcome
+on chargeback), `UserAccount::dispatch` (happy path stays Active,
+chargeback transitions to Frozen, frozen→AccountFrozen, handle errors
+propagate without losing the account, freeze preserves history via the
+clone-on-freeze path), and `UserAccountHandler::handle` (first event
+creates an account, subsequent events reuse the same entry, distinct
+users get distinct accounts, errors propagate, account survives errors in
+the map — explicitly the regression case for the previous remove/insert
+design that dropped the entry on `Err`). Any test-supporting derive
+additions (e.g. `PartialEq, Eq` on `TransactionStatus`, `Debug` on
+`HandleOutcome`) are fine; flag anything that looks like a bug in the
+code under test rather than locking it in.

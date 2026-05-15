@@ -22,7 +22,7 @@ pub(crate) enum Transaction {
     Withdrawal { amount: Decimal },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TransactionStatus {
     /// No dispute in flight. Initial state, and the state after a resolve.
     Undisputed,

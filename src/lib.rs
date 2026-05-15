@@ -8,6 +8,9 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+
+mod domain;
+
 /// Process a transactions CSV at `input` and write the resulting accounts CSV
 /// to `output`.
 ///
