@@ -154,13 +154,13 @@ impl UserAccount {
             UserAccountState::Frozen(_) => return Err(AccountingError::AccountFrozen),
             UserAccountState::Active(active) => active.handle(id, event)?,
         };
-        if matches!(outcome, HandleOutcome::FreezeAccount) {
-            if let UserAccountState::Active(active) = &self.state {
-                let frozen = FrozenAccount {
-                    last_known_funds: active.funds,
-                };
-                self.state = UserAccountState::Frozen(frozen);
-            }
+        if matches!(outcome, HandleOutcome::FreezeAccount)
+            && let UserAccountState::Active(active) = &self.state
+        {
+            let frozen = FrozenAccount {
+                last_known_funds: active.funds,
+            };
+            self.state = UserAccountState::Frozen(frozen);
         }
         Ok(())
     }

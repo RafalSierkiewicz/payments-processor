@@ -19,7 +19,7 @@ impl Default for Funds {
 
 impl Funds {
     pub fn credit(&mut self, value: Decimal) {
-        self.available += value
+        self.available += value;
     }
     pub fn debit(&mut self, value: Decimal) -> Result<(), AccountingError> {
         if (self.available - value).is_sign_negative() {

@@ -37,8 +37,8 @@ pub fn run(input: &Path, output: impl Write) -> Result<()> {
     }
     let mut wtr = csv::Writer::from_writer(output);
     wtr.write_record(["available", "held", "total", "locked"])?;
-    for (_, account) in handler.user_accounts() {
-        wtr.serialize(account.state())?
+    for account in handler.user_accounts().values() {
+        wtr.serialize(account.state())?;
     }
     Ok(())
 }
