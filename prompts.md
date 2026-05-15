@@ -49,3 +49,27 @@ would shape the same domain layer the implementation now has:
   What are the options (`mem::replace`, `Option::take`, by-value `dispatch`
   with `remove/insert` in the handler) and how do they actually compare in
   hash lookups and allocations on the hot path?
+
+### Accounting errors via `thiserror`
+
+Replace every `anyhow::bail!` call site inside `src/domain/accounting/`
+with a single `thiserror`-based enum. Use the existing bail messages as
+hints for the variants, simplify aggressively, and keep everything in one
+`errors.rs` file. Propose the variants before implementing — present 2-3
+shapes (single flat enum, two-enum split with `#[from]`, or one variant
+parametrised by an `expected: &'static str`) with trade-offs and a
+recommendation. After approval, wire `AccountingError` through `Funds`
+methods and `ActiveAccount::handle` / `UserAccount::dispatch`, drop the
+debug `state {tx:?}` tail from the messages, and collapse the duplicated
+"not a resolvable deposit" message used by both `Resolve` and
+`Chargeback` into a single `NotDisputed(TransactionId)` variant.
+
+### Unit tests for `Funds`
+
+Backfill unit tests for every method on `Funds` in `funds.rs`, guided by
+the `// AI:` comments left at each method declaration (happy-path and
+not-happy-path coverage, including the invariant that on the error path
+neither `available` nor `held` is mutated). Use a `#[cfg(test)] mod tests`
+block in the same file, the `dec!` macro from `rust_decimal_macros` for
+readable amounts, and assert against `AccountingError::InsufficientFunds`
+directly (the enum derives `PartialEq` / `Eq`).
