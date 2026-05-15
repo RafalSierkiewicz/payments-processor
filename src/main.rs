@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::Parser;
 
+mod domain;
 /// Parsed command-line arguments.
 ///
 /// `clap`'s derive macro turns the field definitions below into argument

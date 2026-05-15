@@ -8,7 +8,6 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-
 /// Process a transactions CSV at `input` and write the resulting accounts CSV
 /// to `output`.
 ///
@@ -27,8 +26,7 @@ use anyhow::{Context, Result};
 pub fn run(input: &Path, _output: impl Write) -> Result<()> {
     // Opening (rather than just `Path::exists`) ensures we surface permission
     // errors and other I/O issues now, not after processing starts.
-    let _file = File::open(input)
-        .with_context(|| format!("failed to open transactions file: {}", input.display()))?;
+    let _file = File::open(input).with_context(|| format!("failed to open transactions file: {}", input.display()))?;
     Ok(())
 }
 
