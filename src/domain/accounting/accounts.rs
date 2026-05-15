@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use serde::{Serialize, Serializer, ser::SerializeStruct};
+
 use crate::domain::{
     EventKind, TransactionId, UserId,
     accounting::{
@@ -10,15 +12,30 @@ use crate::domain::{
 };
 
 #[derive(Debug)]
-pub(crate) struct UserAccount {
-    user_id: UserId,
+pub struct UserAccount {
+    _user_id: UserId,
     state: UserAccountState,
 }
 
 #[derive(Debug)]
-enum UserAccountState {
+pub enum UserAccountState {
     Active(ActiveAccount),
     Frozen(FrozenAccount),
+}
+
+impl Serialize for UserAccountState {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (funds, locked) = match self {
+            UserAccountState::Active(a) => (&a.funds, false),
+            UserAccountState::Frozen(f) => (&f.last_known_funds, true),
+        };
+        let mut row = serializer.serialize_struct("UserAccountState", 4)?;
+        row.serialize_field("available", &funds.available())?;
+        row.serialize_field("held", &funds.held())?;
+        row.serialize_field("total", &funds.total())?;
+        row.serialize_field("locked", &locked)?;
+        row.end()
+    }
 }
 
 #[derive(Debug)]
@@ -30,20 +47,18 @@ pub(crate) struct ActiveAccount {
 #[derive(Debug)]
 pub(crate) struct FrozenAccount {
     last_known_funds: Funds,
-    historical_txs: HashMap<TransactionId, RecordedTransaction>,
 }
 
 impl From<ActiveAccount> for FrozenAccount {
     fn from(active: ActiveAccount) -> Self {
         Self {
             last_known_funds: active.funds,
-            historical_txs: active.recorded_txs,
         }
     }
 }
 
 #[derive(Debug)]
-enum HandleOutcome {
+pub(crate) enum HandleOutcome {
     StayActive,
     FreezeAccount,
 }
@@ -75,7 +90,7 @@ impl ActiveAccount {
                 self.recorded_txs.insert(
                     id,
                     RecordedTransaction {
-                        kind: Transaction::Withdrawal { amount },
+                        kind: Transaction::Withdrawal,
                         status: TransactionStatus::Undisputed,
                     },
                 );
@@ -122,12 +137,16 @@ impl ActiveAccount {
 impl UserAccount {
     pub(crate) fn init(user_id: UserId) -> Self {
         UserAccount {
-            user_id,
+            _user_id: user_id,
             state: UserAccountState::Active(ActiveAccount {
                 funds: Funds::default(),
                 recorded_txs: HashMap::new(),
             }),
         }
+    }
+
+    pub fn state(&self) -> &UserAccountState {
+        &self.state
     }
 
     pub fn dispatch(&mut self, id: TransactionId, event: EventKind) -> Result<(), AccountingError> {
@@ -139,7 +158,6 @@ impl UserAccount {
             if let UserAccountState::Active(active) = &self.state {
                 let frozen = FrozenAccount {
                     last_known_funds: active.funds,
-                    historical_txs: active.recorded_txs.clone(),
                 };
                 self.state = UserAccountState::Frozen(frozen);
             }

@@ -19,7 +19,7 @@ impl From<Transaction> for RecordedTransaction {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Transaction {
     Deposit { amount: Decimal },
-    Withdrawal { amount: Decimal },
+    Withdrawal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

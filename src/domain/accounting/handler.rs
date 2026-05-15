@@ -16,6 +16,10 @@ impl UserAccountHandler {
         }
     }
 
+    pub fn user_accounts(&self) -> &HashMap<UserId, UserAccount> {
+        &self.accounts
+    }
+
     // AI: for every case (not in mapp, in map, error)
     pub fn handle(&mut self, event: TransactionEvent) -> anyhow::Result<(), AccountingError> {
         self.accounts

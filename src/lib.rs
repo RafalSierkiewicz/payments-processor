@@ -9,8 +9,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-mod domain;
+use crate::domain::{TransactionEvent, accounting::handler::UserAccountHandler};
 
+mod domain;
 /// Process a transactions CSV at `input` and write the resulting accounts CSV
 /// to `output`.
 ///
@@ -26,34 +27,25 @@ mod domain;
 ///
 /// Returns an error if `input` cannot be opened (e.g. missing file, lacking
 /// read permission). The error chain includes the offending path.
-pub fn run(input: &Path, _output: impl Write) -> Result<()> {
-    // Opening (rather than just `Path::exists`) ensures we surface permission
-    // errors and other I/O issues now, not after processing starts.
-    let _file = File::open(input).with_context(|| format!("failed to open transactions file: {}", input.display()))?;
+pub fn run(input: &Path, output: impl Write) -> Result<()> {
+    let file = File::open(input).with_context(|| format!("failed to open transactions file: {}", input.display()))?;
+    let mut handler = UserAccountHandler::new();
+    let mut rdr = csv::Reader::from_reader(file);
+    for result in rdr.deserialize() {
+        let event: TransactionEvent = result?;
+        handler.handle(event)?;
+    }
+    let mut wtr = csv::Writer::from_writer(output);
+    wtr.write_record(["available", "held", "total", "locked"])?;
+    for (_, account) in handler.user_accounts() {
+        wtr.serialize(account.state())?
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::NamedTempFile;
-
-    #[test]
-    fn run_with_existing_file_writes_nothing() {
-        // Arrange: create a temp file that satisfies the "input exists" check.
-        let mut file = NamedTempFile::new().expect("create temp file");
-        // Some content so the file is non-empty; `run` ignores it for now.
-        writeln!(file, "type,client,tx,amount").expect("write header");
-
-        let mut output: Vec<u8> = Vec::new();
-
-        // Act
-        let result = run(file.path(), &mut output);
-
-        // Assert
-        assert!(result.is_ok(), "run failed: {:?}", result.err());
-        assert!(output.is_empty(), "expected empty output, got {output:?}");
-    }
 
     #[test]
     fn run_with_missing_file_returns_error() {

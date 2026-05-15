@@ -54,6 +54,18 @@ impl Funds {
         self.held -= value;
         Ok(())
     }
+
+    pub fn available(&self) -> Decimal {
+        self.available
+    }
+
+    pub fn held(&self) -> Decimal {
+        self.held
+    }
+
+    pub fn total(&self) -> Decimal {
+        self.available + self.held
+    }
 }
 
 #[cfg(test)]

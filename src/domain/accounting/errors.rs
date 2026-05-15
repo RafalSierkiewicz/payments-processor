@@ -13,10 +13,6 @@ pub enum AccountingError {
     #[error("transaction {0:?} is not a disputable deposit")]
     NotDisputable(TransactionId),
 
-    /// Resolve/Chargeback targeted a transaction that is not a disputed deposit.
-    #[error("transaction {0:?} is not a disputed deposit")]
-    NotDisputed(TransactionId),
-
     /// Any event dispatched to a frozen account is rejected.
     #[error("account is frozen")]
     AccountFrozen,
