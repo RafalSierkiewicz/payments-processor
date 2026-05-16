@@ -5,10 +5,11 @@
 //! The resulting accounts CSV is written to stdout, so callers redirect with
 //! the shell: `cargo run -- transactions.csv > accounts.csv`.
 
+use std::fs::File;
 use std::io::{self, BufWriter};
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 
 /// Parsed command-line arguments.
@@ -35,6 +36,8 @@ fn main() -> Result<()> {
     // it in `BufWriter` amortizes syscalls once we actually emit rows.
     let stdout = io::stdout().lock();
     let output = BufWriter::new(stdout);
+    let input = &args.input;
+    let file = File::open(input).with_context(|| format!("failed to open transactions file: {}", input.display()))?;
 
-    payments_processor::run(&args.input, output)
+    payments_processor::run(file, output)
 }

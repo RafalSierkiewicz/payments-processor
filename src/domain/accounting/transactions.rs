@@ -6,16 +6,6 @@ pub(crate) struct RecordedTransaction {
     pub status: TransactionStatus,
 }
 
-/// A newly recorded transaction always starts undisputed.
-impl From<Transaction> for RecordedTransaction {
-    fn from(kind: Transaction) -> Self {
-        Self {
-            kind,
-            status: TransactionStatus::Undisputed,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Transaction {
     Deposit { amount: Decimal },

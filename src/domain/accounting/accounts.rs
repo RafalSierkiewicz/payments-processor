@@ -23,10 +23,6 @@ pub enum UserAccountState {
     Frozen(FrozenAccount),
 }
 
-/// Serializes a complete account row: `client, available, held, total, locked`.
-/// `available`, `held`, and `total` are rounded to 4 decimal places (the
-/// spec-mandated precision); `locked` is true iff the underlying state is
-/// `Frozen`.
 impl Serialize for UserAccount {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (funds, locked) = match &self.state {
@@ -54,27 +50,18 @@ pub(crate) struct FrozenAccount {
     last_known_funds: Funds,
 }
 
-impl From<ActiveAccount> for FrozenAccount {
-    fn from(active: ActiveAccount) -> Self {
-        Self {
-            last_known_funds: active.funds,
-        }
-    }
-}
-
-#[derive(Debug)]
-pub(crate) enum HandleOutcome {
-    StayActive,
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AccountEvents {
     FreezeAccount,
 }
 
 impl ActiveAccount {
-    pub fn handle(&mut self, id: TransactionId, event: EventKind) -> Result<HandleOutcome, AccountingError> {
+    pub fn handle(&mut self, id: TransactionId, event: EventKind) -> Result<Vec<AccountEvents>, AccountingError> {
         match event {
             EventKind::Deposit { amount } => {
                 // idempotency check for deposit
                 if self.recorded_txs.contains_key(&id) {
-                    return Ok(HandleOutcome::StayActive);
+                    return Ok(vec![]);
                 }
                 self.funds.credit(amount);
                 self.recorded_txs.insert(
@@ -84,34 +71,36 @@ impl ActiveAccount {
                         status: TransactionStatus::Undisputed,
                     },
                 );
-                Ok(HandleOutcome::StayActive)
+                Ok(vec![])
             }
             EventKind::Withdrawal { amount } => {
                 // idempotency check for withdraw
                 if self.recorded_txs.contains_key(&id) {
-                    return Ok(HandleOutcome::StayActive);
+                    return Ok(vec![]);
                 }
-                self.funds.debit(amount)?;
-                self.recorded_txs.insert(
-                    id,
-                    RecordedTransaction {
-                        kind: Transaction::Withdrawal,
-                        status: TransactionStatus::Undisputed,
-                    },
-                );
-                Ok(HandleOutcome::StayActive)
+                // ignore failure if value is about to be < 0
+                if self.funds.debit(amount).is_ok() {
+                    self.recorded_txs.insert(
+                        id,
+                        RecordedTransaction {
+                            kind: Transaction::Withdrawal,
+                            status: TransactionStatus::Undisputed,
+                        },
+                    );
+                }
+
+                Ok(vec![])
             }
             EventKind::Dispute => match self.recorded_txs.get_mut(&id) {
                 Some(RecordedTransaction {
                     kind: Transaction::Deposit { amount },
                     status: status @ TransactionStatus::Undisputed,
                 }) => {
-                    self.funds.hold(*amount)?;
+                    self.funds.hold(*amount);
                     *status = TransactionStatus::Disputed;
-                    Ok(HandleOutcome::StayActive)
+                    Ok(vec![])
                 }
-                Some(_) => Err(AccountingError::NotDisputable(id)),
-                None => Ok(HandleOutcome::StayActive), // per spec, unknown referenced tx is silently ignored
+                _ => Ok(vec![]), // per spec, unknown referenced tx is silently ignored
             },
             EventKind::Resolve => match self.recorded_txs.get_mut(&id) {
                 Some(RecordedTransaction {
@@ -120,9 +109,9 @@ impl ActiveAccount {
                 }) => {
                     self.funds.release(*amount)?;
                     *status = TransactionStatus::Resolved;
-                    Ok(HandleOutcome::StayActive)
+                    Ok(vec![])
                 }
-                _ => Ok(HandleOutcome::StayActive), // per spec, unknown referenced tx is silently ignored + status != Disputed can be igonred
+                _ => Ok(vec![]), // per spec, unknown referenced tx is silently ignored + status != Disputed can be igonred
             },
             EventKind::Chargeback => match self.recorded_txs.get_mut(&id) {
                 Some(RecordedTransaction {
@@ -131,9 +120,9 @@ impl ActiveAccount {
                 }) => {
                     self.funds.chargeback(*amount)?;
                     *status = TransactionStatus::Chargedback;
-                    Ok(HandleOutcome::FreezeAccount)
+                    Ok(vec![AccountEvents::FreezeAccount])
                 }
-                _ => Ok(HandleOutcome::StayActive), // per spec, unknown referenced tx is silently ignored + status != Disputed can be igonred
+                _ => Ok(vec![]), // per spec, unknown referenced tx is silently ignored + status != Disputed can be igonred
             },
         }
     }
@@ -155,7 +144,7 @@ impl UserAccount {
             UserAccountState::Frozen(_) => return Err(AccountingError::AccountFrozen),
             UserAccountState::Active(active) => active.handle(id, event)?,
         };
-        if matches!(outcome, HandleOutcome::FreezeAccount)
+        if outcome.contains(&AccountEvents::FreezeAccount)
             && let UserAccountState::Active(active) = &self.state
         {
             let frozen = FrozenAccount {
@@ -208,7 +197,7 @@ mod tests {
     fn deposit_records_tx_as_undisputed() {
         let mut a = active();
         let outcome = a.handle(tx(1), deposit(dec!(10))).unwrap();
-        assert!(matches!(outcome, HandleOutcome::StayActive));
+        assert_eq!(outcome, vec![]);
         assert_eq!(status_of(&a, tx(1)), Some(TransactionStatus::Undisputed));
     }
 
@@ -218,9 +207,7 @@ mod tests {
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         // Same id, much larger amount — must be a no-op.
         a.handle(tx(1), deposit(dec!(999))).unwrap();
-        // Withdrawing 11 must fail, proving only 10 was credited (not 10+999).
-        let err = a.handle(tx(2), withdrawal(dec!(11))).unwrap_err();
-        assert_eq!(err, AccountingError::InsufficientFunds);
+        assert_eq!(a.funds.total(), dec!(10));
     }
 
     #[test]
@@ -240,18 +227,17 @@ mod tests {
         let mut a = active();
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         let outcome = a.handle(tx(2), withdrawal(dec!(3))).unwrap();
-        assert!(matches!(outcome, HandleOutcome::StayActive));
+        assert_eq!(outcome, vec![]);
         assert_eq!(status_of(&a, tx(2)), Some(TransactionStatus::Undisputed));
     }
 
     #[test]
-    fn withdrawal_insufficient_funds_returns_error_and_does_not_record_tx() {
+    fn withdrawal_insufficient_funds_does_not_record_tx() {
         let mut a = active();
         a.handle(tx(1), deposit(dec!(5))).unwrap();
-        let err = a.handle(tx(2), withdrawal(dec!(6))).unwrap_err();
-        assert_eq!(err, AccountingError::InsufficientFunds);
+        let _ = a.handle(tx(2), withdrawal(dec!(6))).unwrap();
         // Failed withdrawal must NOT leave a phantom tx behind.
-        assert!(a.recorded_txs.get(&tx(2)).is_none());
+        assert!(!a.recorded_txs.contains_key(&tx(2)));
     }
 
     #[test]
@@ -281,7 +267,7 @@ mod tests {
         let mut a = active();
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         let outcome = a.handle(tx(1), EventKind::Dispute).unwrap();
-        assert!(matches!(outcome, HandleOutcome::StayActive));
+        assert_eq!(outcome, vec![]);
         assert_eq!(status_of(&a, tx(1)), Some(TransactionStatus::Disputed));
     }
 
@@ -291,54 +277,79 @@ mod tests {
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         a.handle(tx(1), EventKind::Dispute).unwrap();
         // Available should be drained; even a one-cent withdrawal fails.
-        let err = a.handle(tx(2), withdrawal(dec!(0.01))).unwrap_err();
-        assert_eq!(err, AccountingError::InsufficientFunds);
+        let _ = a.handle(tx(2), withdrawal(dec!(0.01))).unwrap();
+        assert_eq!(a.funds.available(), dec!(0));
     }
 
     #[test]
     fn dispute_on_unknown_tx_is_silently_ignored() {
         let mut a = active();
         let outcome = a.handle(tx(999), EventKind::Dispute).unwrap();
-        assert!(matches!(outcome, HandleOutcome::StayActive));
-        assert!(a.recorded_txs.get(&tx(999)).is_none());
+        assert_eq!(outcome, vec![]);
+        assert!(!a.recorded_txs.contains_key(&tx(999)));
     }
 
     #[test]
-    fn dispute_on_withdrawal_returns_not_disputable() {
+    fn dispute_on_withdrawal_returns_ok() {
         let mut a = active();
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         a.handle(tx(2), withdrawal(dec!(3))).unwrap();
-        let err = a.handle(tx(2), EventKind::Dispute).unwrap_err();
-        assert_eq!(err, AccountingError::NotDisputable(tx(2)));
+        let outcome = a.handle(tx(1), EventKind::Dispute).unwrap();
+        assert_eq!(outcome, vec![]);
     }
 
     #[test]
-    fn dispute_on_already_disputed_deposit_returns_not_disputable() {
+    fn dispute_on_already_disputed_deposit_returns_ok() {
         let mut a = active();
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         a.handle(tx(1), EventKind::Dispute).unwrap();
-        let err = a.handle(tx(1), EventKind::Dispute).unwrap_err();
-        assert_eq!(err, AccountingError::NotDisputable(tx(1)));
+        let outcome = a.handle(tx(1), EventKind::Dispute).unwrap();
+        assert_eq!(outcome, vec![]);
     }
 
     #[test]
-    fn dispute_on_resolved_deposit_returns_not_disputable() {
+    fn dispute_on_resolved_deposit_returns_ok() {
         let mut a = active();
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         a.handle(tx(1), EventKind::Dispute).unwrap();
         a.handle(tx(1), EventKind::Resolve).unwrap();
-        let err = a.handle(tx(1), EventKind::Dispute).unwrap_err();
-        assert_eq!(err, AccountingError::NotDisputable(tx(1)));
+        let outcome = a.handle(tx(1), EventKind::Dispute).unwrap();
+        assert_eq!(outcome, vec![]);
     }
 
     #[test]
-    fn dispute_when_available_already_drained_returns_insufficient_funds() {
+    fn dispute_when_available_already_drained_succeeds_with_negative_available() {
+        // Models the spec's opening fraud scenario: deposit, withdraw, then
+        // the upstream partner disputes the deposit. The dispute must succeed
+        // even though available is 0 — otherwise the engine cannot freeze
+        // the account on the eventual chargeback.
         let mut a = active();
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         a.handle(tx(2), withdrawal(dec!(10))).unwrap();
-        let err = a.handle(tx(1), EventKind::Dispute).unwrap_err();
-        assert_eq!(err, AccountingError::InsufficientFunds);
-        assert_eq!(status_of(&a, tx(1)), Some(TransactionStatus::Undisputed));
+        a.handle(tx(1), EventKind::Dispute).unwrap();
+        assert_eq!(status_of(&a, tx(1)), Some(TransactionStatus::Disputed));
+        assert_eq!(a.funds.available(), dec!(-10));
+        assert_eq!(a.funds.held(), dec!(10));
+        assert_eq!(a.funds.total(), dec!(0));
+    }
+
+    #[test]
+    fn fraud_flow_deposit_withdraw_dispute_chargeback_freezes_with_negative_total() {
+        // End-to-end fraud flow through UserAccount: account ends frozen and
+        // the platform's loss is visible as total = -amount.
+        let mut acc = UserAccount::init(uid(1));
+        acc.dispatch(tx(1), deposit(dec!(100))).unwrap();
+        acc.dispatch(tx(2), withdrawal(dec!(100))).unwrap();
+        acc.dispatch(tx(1), EventKind::Dispute).unwrap();
+        acc.dispatch(tx(1), EventKind::Chargeback).unwrap();
+        match &acc.state {
+            UserAccountState::Frozen(f) => {
+                assert_eq!(f.last_known_funds.available(), dec!(-100));
+                assert_eq!(f.last_known_funds.held(), dec!(0));
+                assert_eq!(f.last_known_funds.total(), dec!(-100));
+            }
+            UserAccountState::Active(_) => panic!("expected Frozen after chargeback"),
+        }
     }
 
     // --- Resolves --------------------------------------------------------
@@ -349,7 +360,7 @@ mod tests {
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         a.handle(tx(1), EventKind::Dispute).unwrap();
         let outcome = a.handle(tx(1), EventKind::Resolve).unwrap();
-        assert!(matches!(outcome, HandleOutcome::StayActive));
+        assert_eq!(outcome, vec![]);
         assert_eq!(status_of(&a, tx(1)), Some(TransactionStatus::Resolved));
     }
 
@@ -367,7 +378,7 @@ mod tests {
     fn resolve_on_unknown_tx_is_silently_ignored() {
         let mut a = active();
         let outcome = a.handle(tx(999), EventKind::Resolve).unwrap();
-        assert!(matches!(outcome, HandleOutcome::StayActive));
+        assert_eq!(outcome, vec![]);
     }
 
     #[test]
@@ -375,7 +386,7 @@ mod tests {
         let mut a = active();
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         let outcome = a.handle(tx(1), EventKind::Resolve).unwrap();
-        assert!(matches!(outcome, HandleOutcome::StayActive));
+        assert_eq!(outcome, vec![]);
     }
 
     #[test]
@@ -385,7 +396,7 @@ mod tests {
         a.handle(tx(1), EventKind::Dispute).unwrap();
         a.handle(tx(1), EventKind::Resolve).unwrap();
         let outcome = a.handle(tx(1), EventKind::Resolve).unwrap();
-        assert!(matches!(outcome, HandleOutcome::StayActive));
+        assert_eq!(outcome, vec![]);
     }
 
     #[test]
@@ -394,7 +405,7 @@ mod tests {
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         a.handle(tx(2), withdrawal(dec!(3))).unwrap();
         let outcome = a.handle(tx(2), EventKind::Resolve).unwrap();
-        assert!(matches!(outcome, HandleOutcome::StayActive));
+        assert_eq!(outcome, vec![]);
     }
 
     // --- Chargebacks -----------------------------------------------------
@@ -405,7 +416,7 @@ mod tests {
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         a.handle(tx(1), EventKind::Dispute).unwrap();
         let outcome = a.handle(tx(1), EventKind::Chargeback).unwrap();
-        assert!(matches!(outcome, HandleOutcome::FreezeAccount));
+        assert_eq!(outcome, vec![AccountEvents::FreezeAccount]);
         assert_eq!(status_of(&a, tx(1)), Some(TransactionStatus::Chargedback));
     }
 
@@ -413,7 +424,7 @@ mod tests {
     fn chargeback_on_unknown_tx_is_silently_ignored() {
         let mut a = active();
         let outcome = a.handle(tx(999), EventKind::Chargeback).unwrap();
-        assert!(matches!(outcome, HandleOutcome::StayActive));
+        assert_eq!(outcome, vec![]);
     }
 
     #[test]
@@ -421,7 +432,7 @@ mod tests {
         let mut a = active();
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         let outcome = a.handle(tx(1), EventKind::Chargeback).unwrap();
-        assert!(matches!(outcome, HandleOutcome::StayActive));
+        assert_eq!(outcome, vec![]);
     }
 
     #[test]
@@ -431,7 +442,7 @@ mod tests {
         a.handle(tx(1), EventKind::Dispute).unwrap();
         a.handle(tx(1), EventKind::Resolve).unwrap();
         let outcome = a.handle(tx(1), EventKind::Chargeback).unwrap();
-        assert!(matches!(outcome, HandleOutcome::StayActive));
+        assert_eq!(outcome, vec![]);
     }
 
     #[test]
@@ -440,7 +451,7 @@ mod tests {
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         a.handle(tx(2), withdrawal(dec!(3))).unwrap();
         let outcome = a.handle(tx(2), EventKind::Chargeback).unwrap();
-        assert!(matches!(outcome, HandleOutcome::StayActive));
+        assert_eq!(outcome, vec![]);
     }
 
     // --- Multi-event flows ----------------------------------------------
@@ -453,8 +464,8 @@ mod tests {
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         a.handle(tx(1), EventKind::Dispute).unwrap();
         a.handle(tx(1), EventKind::Resolve).unwrap();
-        let err = a.handle(tx(1), EventKind::Dispute).unwrap_err();
-        assert_eq!(err, AccountingError::NotDisputable(tx(1)));
+        let outcome = a.handle(tx(1), EventKind::Dispute).unwrap();
+        assert_eq!(outcome, vec![]);
     }
 
     #[test]
@@ -494,40 +505,5 @@ mod tests {
         acc.dispatch(tx(1), EventKind::Chargeback).unwrap();
         let err = acc.dispatch(tx(2), deposit(dec!(5))).unwrap_err();
         assert_eq!(err, AccountingError::AccountFrozen);
-    }
-
-    #[test]
-    fn dispatch_propagates_handle_error() {
-        // Withdrawing from a fresh account yields InsufficientFunds via handle.
-        let mut acc = UserAccount::init(uid(1));
-        let err = acc.dispatch(tx(1), withdrawal(dec!(5))).unwrap_err();
-        assert_eq!(err, AccountingError::InsufficientFunds);
-    }
-
-    #[test]
-    fn dispatch_error_leaves_account_active_and_recoverable() {
-        // The by-ref dispatch must not lose the account on error: a follow-up
-        // valid event on the same instance still works.
-        let mut acc = UserAccount::init(uid(1));
-        let err = acc.dispatch(tx(1), withdrawal(dec!(5))).unwrap_err();
-        assert_eq!(err, AccountingError::InsufficientFunds);
-        assert!(matches!(acc.state, UserAccountState::Active(_)));
-        // Subsequent deposit lands on the same (still-active) account.
-        acc.dispatch(tx(1), deposit(dec!(10))).unwrap();
-        assert!(matches!(acc.state, UserAccountState::Active(_)));
-    }
-
-    #[test]
-    fn dispatch_freeze_preserves_historical_txs_via_clone() {
-        // Option H: freeze clones recorded_txs into FrozenAccount.historical_txs.
-        let mut acc = UserAccount::init(uid(1));
-        acc.dispatch(tx(1), deposit(dec!(10))).unwrap();
-        acc.dispatch(tx(2), deposit(dec!(5))).unwrap();
-        acc.dispatch(tx(1), EventKind::Dispute).unwrap();
-        acc.dispatch(tx(1), EventKind::Chargeback).unwrap();
-        match &acc.state {
-            UserAccountState::Frozen(_) => {}
-            _ => panic!("expected Frozen state"),
-        }
     }
 }

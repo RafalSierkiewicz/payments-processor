@@ -1,20 +1,11 @@
-use rust_decimal::{Decimal, prelude::Zero};
+use rust_decimal::Decimal;
 
 use crate::domain::accounting::errors::AccountingError;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Funds {
     available: Decimal,
     held: Decimal,
-}
-
-impl Default for Funds {
-    fn default() -> Self {
-        Self {
-            available: Decimal::zero(),
-            held: Decimal::zero(),
-        }
-    }
 }
 
 impl Funds {
@@ -29,13 +20,9 @@ impl Funds {
         Ok(())
     }
 
-    pub fn hold(&mut self, value: Decimal) -> Result<(), AccountingError> {
-        if (self.available - value).is_sign_negative() {
-            return Err(AccountingError::InsufficientFunds);
-        }
+    pub fn hold(&mut self, value: Decimal) {
         self.available -= value;
         self.held += value;
-        Ok(())
     }
 
     pub fn release(&mut self, value: Decimal) -> Result<(), AccountingError> {
@@ -82,7 +69,7 @@ mod tests {
         let mut f = Funds::default();
         f.credit(dec!(10.5));
         assert_eq!(f.available, dec!(10.5));
-        assert_eq!(f.held, Decimal::zero());
+        assert_eq!(f.held, dec!(0));
     }
 
     #[test]
@@ -90,7 +77,7 @@ mod tests {
         let mut f = funds(dec!(20), dec!(0));
         f.debit(dec!(7.25)).unwrap();
         assert_eq!(f.available, dec!(12.75));
-        assert_eq!(f.held, Decimal::zero());
+        assert_eq!(f.held, dec!(0));
     }
 
     #[test]
@@ -105,18 +92,21 @@ mod tests {
     #[test]
     fn hold_happy_path_moves_available_to_held() {
         let mut f = funds(dec!(20), dec!(4));
-        f.hold(dec!(5)).unwrap();
+        f.hold(dec!(5));
         assert_eq!(f.available, dec!(15));
         assert_eq!(f.held, dec!(9));
     }
 
     #[test]
-    fn hold_insufficient_available_errors_and_leaves_state_untouched() {
+    fn hold_when_available_insufficient_succeeds_with_negative_available() {
+        // Disputes must always succeed even if available has been spent — the
+        // upstream partner is clawing funds back regardless of our local view.
+        // Available may go negative; total stays unchanged.
         let mut f = funds(dec!(2), dec!(4));
-        let err = f.hold(dec!(2.01)).unwrap_err();
-        assert_eq!(err, AccountingError::InsufficientFunds);
-        assert_eq!(f.available, dec!(2));
-        assert_eq!(f.held, dec!(4));
+        f.hold(dec!(5));
+        assert_eq!(f.available, dec!(-3));
+        assert_eq!(f.held, dec!(9));
+        assert_eq!(f.total(), dec!(6));
     }
 
     #[test]
@@ -141,7 +131,7 @@ mod tests {
         let mut f = funds(dec!(10), dec!(4));
         f.chargeback(dec!(4)).unwrap();
         assert_eq!(f.available, dec!(10));
-        assert_eq!(f.held, Decimal::zero());
+        assert_eq!(f.held, dec!(0));
     }
 
     #[test]
