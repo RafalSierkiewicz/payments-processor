@@ -51,12 +51,12 @@ pub(crate) struct FrozenAccount {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum AccountEvents {
+pub(crate) enum AccountTasks {
     FreezeAccount,
 }
 
 impl ActiveAccount {
-    pub fn handle(&mut self, id: TransactionId, event: EventKind) -> Result<Vec<AccountEvents>, AccountingError> {
+    pub fn handle(&mut self, id: TransactionId, event: EventKind) -> Result<Vec<AccountTasks>, AccountingError> {
         match event {
             EventKind::Deposit { amount } => {
                 // idempotency check for deposit
@@ -120,7 +120,7 @@ impl ActiveAccount {
                 }) => {
                     self.funds.chargeback(*amount)?;
                     *status = TransactionStatus::Chargedback;
-                    Ok(vec![AccountEvents::FreezeAccount])
+                    Ok(vec![AccountTasks::FreezeAccount])
                 }
                 _ => Ok(vec![]), // per spec, unknown referenced tx is silently ignored + status != Disputed can be igonred
             },
@@ -144,7 +144,7 @@ impl UserAccount {
             UserAccountState::Frozen(_) => return Err(AccountingError::AccountFrozen),
             UserAccountState::Active(active) => active.handle(id, event)?,
         };
-        if outcome.contains(&AccountEvents::FreezeAccount)
+        if outcome.contains(&AccountTasks::FreezeAccount)
             && let UserAccountState::Active(active) = &self.state
         {
             let frozen = FrozenAccount {
@@ -416,7 +416,7 @@ mod tests {
         a.handle(tx(1), deposit(dec!(10))).unwrap();
         a.handle(tx(1), EventKind::Dispute).unwrap();
         let outcome = a.handle(tx(1), EventKind::Chargeback).unwrap();
-        assert_eq!(outcome, vec![AccountEvents::FreezeAccount]);
+        assert_eq!(outcome, vec![AccountTasks::FreezeAccount]);
         assert_eq!(status_of(&a, tx(1)), Some(TransactionStatus::Chargedback));
     }
 
